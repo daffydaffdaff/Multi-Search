@@ -1,0 +1,43 @@
+{
+  "settings": {
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "",
+    "email_to": "",
+    "vinted_domains": ["vinted.de"],
+    "max_alerts_per_run": 10
+  },
+  "searches": [
+    {
+      "id": "xbox0001",
+      "name": "Xbox One S",
+      "active": true,
+      "platforms": ["kleinanzeigen"],
+      "keywords": ["xbox one s"],
+      "must_include": ["controller"],
+      "must_exclude": [],
+      "max_price": 60,
+      "plz": "33602",
+      "radius_km": 50,
+      "shipping": "umkreis_oder_versand",
+      "ntfy_topic": "",
+      "email_to": "",
+      "report_existing": true
+    },
+    {
+      "id": "flig0001",
+      "name": "fliggsy",
+      "active": true,
+      "platforms": ["vinted", "kleinanzeigen"],
+      "keywords": ["fliggsy hoodie", "fliggsy t-shirt", "fliggsy for the people"],
+      "must_include": [],
+      "must_exclude": [],
+      "max_price": null,
+      "plz": "",
+      "radius_km": 50,
+      "shipping": "egal",
+      "ntfy_topic": "",
+      "email_to": "",
+      "report_existing": true
+    }
+  ]
+}

@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""
+Universeller Multi-Scraper für Vinted + Kleinanzeigen.
+
+Liest config.json (wird von der Web-UI gepflegt), arbeitet alle aktiven Suchaufträge
+parallel ab, filtert Treffer, vermeidet Duplikate (seen_ads.json), schreibt history.json
+und schickt Benachrichtigungen per ntfy und/oder E-Mail.
+
+Aufruf:  python scraper.py            (Normalbetrieb)
+         python scraper.py --dry-run  (nichts senden, nichts speichern)
+
+Umgebungsvariablen (GitHub Secrets):
+  SMTP_HOST (Standard smtp.gmail.com), SMTP_PORT (Standard 465), SMTP_USER, SMTP_PASSWORD,
+  MAIL_FROM (optional), NTFY_TOPIC / NOTIFY_EMAIL (optional, globale Fallbacks).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import re
+import smtplib
+import ssl
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from urllib.parse import quote, urljoin
+
+import requests
+from bs4 import BeautifulSoup
+
+ROOT = Path(__file__).resolve().parent
+CONFIG_FILE = ROOT / "config.json"
+SEEN_FILE = ROOT / "seen_ads.json"
+HISTORY_FILE = ROOT / "history.json"
+
+MAX_SEEN_PER_SEARCH = 3000
+MAX_HISTORY = 300
+MAX_WORKERS = 4
+TIMEOUT = 25
+KL_BASE = "https://www.kleinanzeigen.de"
+
+EURO_DOMAINS = {
+    "vinted.de", "vinted.fr", "vinted.at", "vinted.nl", "vinted.be", "vinted.es",
+    "vinted.it", "vinted.lt", "vinted.lu", "vinted.pt", "vinted.fi", "vinted.ie",
+}
+
+DEFAULT_SETTINGS = {
+    "ntfy_server": "https://ntfy.sh",
+    "ntfy_topic": "",
+    "email_to": "",
+    "vinted_domains": ["vinted.de"],
+    "max_alerts_per_run": 10,
+}
+
+USER_AGENTS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0",
+]
+
+
+def log(msg: str) -> None:
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+# ----------------------------------------------------------------------------
+# JSON-Helfer
+# ----------------------------------------------------------------------------
+def load_json(path: Path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except json.JSONDecodeError as e:
+        log(f"WARNUNG: {path.name} ist kein gültiges JSON ({e}) – verwende Standardwert")
+        return default
+
+
+def save_json(path: Path, data) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    tmp.replace(path)
+
+
+# ----------------------------------------------------------------------------
+# HTTP
+# ----------------------------------------------------------------------------
+def new_session() -> requests.Session:
+    s = requests.Session()
+    s.headers.update({
+        "User-Agent": random.choice(USER_AGENTS),
+        "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    })
+    return s
+
+
+def http_get(session: requests.Session, url: str, **kw) -> requests.Response:
+    last = None
+    for attempt in range(3):
+        try:
+            r = session.get(url, timeout=TIMEOUT, **kw)
+            if r.status_code == 429 or r.status_code >= 500:
+                last = f"HTTP {r.status_code}"
+                time.sleep(3 * (attempt + 1))
+                continue
+            return r
+        except requests.RequestException as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"GET fehlgeschlagen: {url} ({last})")
+
+
+def polite_pause() -> None:
+    time.sleep(random.uniform(0.8, 2.0))
+
+
+# ----------------------------------------------------------------------------
+# Parsing-Helfer
+# ----------------------------------------------------------------------------
+def parse_price(text: str | None) -> float | None:
+    if not text:
+        return None
+    m = re.search(r"(\d[\d.]*)(?:,(\d{1,2}))?", text)
+    if not m:
+        return 0.0 if "verschenken" in text.casefold() else None
+    whole = m.group(1).replace(".", "")
+    return float(f"{whole}.{m.group(2) or 0}")
+
+
+def to_float(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def fmt_price(ad: dict) -> str:
+    p = ad.get("price")
+    if p is None:
+        return "Preis k. A."
+    cur = ad.get("currency") or "EUR"
+    sym = "€" if cur == "EUR" else cur
+    return f"{p:.0f} {sym}" if float(p).is_integer() else f"{p:.2f} {sym}"
+
+
+# ----------------------------------------------------------------------------
+# Kleinanzeigen
+# ----------------------------------------------------------------------------
+def kl_resolve_location(plz: str) -> str | None:
+    """PLZ -> interne Kleinanzeigen-Orts-ID."""
+    s = new_session()
+    r = http_get(s, f"{KL_BASE}/s-ort-empfehlungen.json", params={"query": plz})
+    if r.status_code != 200:
+        return None
+    try:
+        data = r.json()
+    except ValueError:
+        return None
+    for key in data:
+        if key.startswith("_") and key[1:].isdigit() and key != "_0":
+            return key[1:]
+    return None
+
+
+def kl_url(keyword: str, max_price, plz: str | None, loc_id: str | None, radius: int | None, with_price=True) -> str:
+    slug = quote("-".join(keyword.strip().lower().split()), safe="-")
+    price = int(max_price) if (max_price and with_price) else None
+    if loc_id:
+        parts = [f"s-{plz}"] + ([f"preis::{price}"] if price else []) + [slug, f"k0l{loc_id}r{int(radius or 50)}"]
+    elif price:
+        parts = [f"s-preis::{price}", slug, "k0"]
+    else:
+        parts = [f"s-{slug}", "k0"]
+    return f"{KL_BASE}/" + "/".join(parts)
+
+
+def parse_kleinanzeigen(html: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
+    ads = []
+    for art in soup.select("article.aditem"):
+        ad_id = art.get("data-adid")
+        href = art.get("data-href")
+        if not ad_id or not href:
+            continue
+        title_el = art.select_one(".text-module-begin a, a.ellipsis, h2 a")
+        if not title_el:
+            continue
+        price_el = art.select_one(".aditem-main--middle--price-shipping--price, .aditem-main--middle--price")
+        desc_el = art.select_one(".aditem-main--middle--description")
+        loc_el = art.select_one(".aditem-main--top--left")
+        ship_area = " ".join(
+            el.get_text(" ", strip=True)
+            for el in art.select(".aditem-main--middle--price-shipping, .aditem-main--bottom")
+        ) or art.get_text(" ", strip=True)
+        img = art.select_one("img")
+        image = None
+        if img:
+            src = img.get("src") or ""
+            image = src if src.startswith("http") else None
+        ads.append({
+            "id": f"kl:{ad_id}",
+            "platform": "kleinanzeigen",
+            "title": title_el.get_text(" ", strip=True),
+            "description": desc_el.get_text(" ", strip=True) if desc_el else "",
+            "price": parse_price(price_el.get_text(" ", strip=True) if price_el else None),
+            "currency": "EUR",
+            "url": urljoin(KL_BASE, href),
+            "image": image,
+            "location": loc_el.get_text(" ", strip=True) if loc_el else "",
+            "ships": "versand" in ship_area.casefold(),
+        })
+    return ads
+
+
+def fetch_kleinanzeigen(keyword, max_price, plz, loc_id, radius) -> list[dict]:
+    s = new_session()
+    url = kl_url(keyword, max_price, plz, loc_id, radius)
+    r = http_get(s, url)
+    if r.status_code == 404 and max_price:
+        r = http_get(s, kl_url(keyword, max_price, plz, loc_id, radius, with_price=False))
+    if r.status_code != 200:
+        raise RuntimeError(f"Kleinanzeigen HTTP {r.status_code} für {url}")
+    return parse_kleinanzeigen(r.text)
+
+
+def kl_variants(search: dict) -> list[tuple[bool, bool]]:
+    """Liefert (Umkreissuche?, nur Anzeigen mit Versand?) je nach Versand-Option."""
+    ship = search.get("shipping", "egal")
+    has_loc = bool(search.get("plz"))
+    if ship == "versand":
+        return [(False, True)]
+    if ship == "umkreis":
+        return [(True, False)] if has_loc else [(False, False)]
+    if ship == "umkreis_oder_versand":
+        return ([(True, False)] if has_loc else []) + [(False, True)]
+    return [(False, False)]
+
+
+# ----------------------------------------------------------------------------
+# Vinted
+# ----------------------------------------------------------------------------
+class VintedClient:
+    def __init__(self, domain: str):
+        self.domain = domain
+        self.base = f"https://www.{domain}"
+        self.s = new_session()
+        self.s.headers["Accept"] = "application/json, text/plain, */*"
+        self.ready = False
+
+    def _init(self) -> None:
+        http_get(self.s, self.base + "/")
+        self.ready = True
+
+    def search(self, keyword: str, max_price) -> list[dict]:
+        if not self.ready:
+            self._init()
+        params = {"search_text": keyword, "order": "newest_first", "per_page": 30, "page": 1}
+        if max_price and self.domain in EURO_DOMAINS:
+            params["price_to"] = int(max_price)
+        r = None
+        for attempt in range(2):
+            r = http_get(self.s, f"{self.base}/api/v2/catalog/items", params=params)
+            if r.status_code in (401, 403) and attempt == 0:
+                time.sleep(2)
+                self._init()
+                continue
+            break
+        if r is None or r.status_code != 200:
+            raise RuntimeError(f"Vinted ({self.domain}) HTTP {getattr(r, 'status_code', '?')}")
+        return [self._parse(i) for i in r.json().get("items", []) if i.get("id")]
+
+    def _parse(self, it: dict) -> dict:
+        p = it.get("price")
+        if isinstance(p, dict):
+            price, cur = to_float(p.get("amount")), p.get("currency_code")
+        else:
+            price, cur = to_float(p), it.get("currency")
+        desc = " ".join(str(it.get(k) or "") for k in ("brand_title", "size_title", "status"))
+        return {
+            "id": f"vi:{it['id']}",
+            "platform": "vinted",
+            "title": str(it.get("title") or ""),
+            "description": desc.strip(),
+            "price": price,
+            "currency": cur or "EUR",
+            "url": urljoin(self.base, it.get("url") or f"/items/{it['id']}"),
+            "image": (it.get("photo") or {}).get("url"),
+            "location": self.domain,
+            "ships": True,
+        }
+
+
+# ----------------------------------------------------------------------------
+# Filter
+# ----------------------------------------------------------------------------
+def split_terms(v) -> list[str]:
+    if isinstance(v, str):
+        v = v.split(",")
+    return [t.strip().casefold() for t in (v or []) if t and t.strip()]
+
+
+def matches(ad: dict, search: dict) -> bool:
+    hay = f"{ad.get('title', '')} {ad.get('description', '')}".casefold()
+    for term in split_terms(search.get("must_include")):
+        if not any(alt.strip() and alt.strip() in hay for alt in term.split("|")):
+            return False
+    for term in split_terms(search.get("must_exclude")):
+        if term in hay:
+            return False
+    mp = search.get("max_price")
+    if mp and ad.get("price") is not None and (ad.get("currency") or "EUR") == "EUR":
+        if ad["price"] > float(mp):
+            return False
+    return True
+
+
+# ----------------------------------------------------------------------------
+# Suchjob (läuft im Thread)
+# ----------------------------------------------------------------------------
+def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> list[dict]:
+    keywords = [k.strip() for k in search.get("keywords", []) if k and k.strip()]
+    max_price = search.get("max_price")
+    found: dict[str, dict] = {}
+
+    if platform == "kleinanzeigen":
+        plz = (search.get("plz") or "").strip()
+        radius = int(search.get("radius_km") or 50)
+        for use_loc, need_ship in kl_variants(search):
+            loc_id = loc_cache.get(plz) if use_loc else None
+            if use_loc and not loc_id:
+                raise RuntimeError(f"PLZ {plz} konnte nicht aufgelöst werden")
+            for kw in keywords:
+                for ad in fetch_kleinanzeigen(kw, max_price, plz if use_loc else None, loc_id, radius):
+                    if need_ship and not ad["ships"]:
+                        continue
+                    found.setdefault(ad["id"], ad)
+                polite_pause()
+
+    elif platform == "vinted":
+        domains = settings.get("vinted_domains") or ["vinted.de"]
+        for domain in domains:
+            client = VintedClient(domain)
+            for kw in keywords:
+                for ad in client.search(kw, max_price):
+                    found.setdefault(ad["id"], ad)
+                polite_pause()
+    else:
+        raise RuntimeError(f"Unbekannte Plattform: {platform}")
+
+    return list(found.values())
+
+
+# ----------------------------------------------------------------------------
+# Benachrichtigungen
+# ----------------------------------------------------------------------------
+def send_ntfy(server: str, topic: str, title: str, message: str, click: str, image: str | None = None) -> bool:
+    payload = {"topic": topic, "title": title[:200], "message": message, "click": click, "tags": ["mag"], "priority": 4}
+    if image:
+        payload["attach"] = image
+    try:
+        r = requests.post(server.rstrip("/"), json=payload, timeout=15)
+        if r.status_code >= 300:
+            log(f"ntfy-Fehler {r.status_code}: {r.text[:120]}")
+            return False
+        return True
+    except requests.RequestException as e:
+        log(f"ntfy-Fehler: {e}")
+        return False
+
+
+def send_email(to: str, subject: str, body: str) -> bool:
+    user = os.environ.get("SMTP_USER", "")
+    pwd = os.environ.get("SMTP_PASSWORD", "")
+    if not user or not pwd:
+        log("E-Mail übersprungen: SMTP_USER/SMTP_PASSWORD fehlen")
+        return False
+    host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
+    port = int(os.environ.get("SMTP_PORT", "465"))
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = os.environ.get("MAIL_FROM", user)
+    msg["To"] = to
+    msg.set_content(body)
+    try:
+        ctx = ssl.create_default_context()
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, context=ctx, timeout=20) as srv:
+                srv.login(user, pwd)
+                srv.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=20) as srv:
+                srv.starttls(context=ctx)
+                srv.login(user, pwd)
+                srv.send_message(msg)
+        return True
+    except Exception as e:  # noqa: BLE001
+        log(f"E-Mail-Fehler: {e}")
+        return False
+
+
+def notify(search: dict, settings: dict, alerts: list[dict], overflow: int, dry: bool) -> bool:
+    """True, wenn mindestens ein Kanal geklappt hat – oder gar keiner konfiguriert ist."""
+    topic = (search.get("ntfy_topic") or settings.get("ntfy_topic") or "").strip()
+    emails = (search.get("email_to") or settings.get("email_to") or "").strip()
+    name = search.get("name", "Suche")
+    if not topic and not emails:
+        log(f"[{name}] WARNUNG: weder ntfy-Topic noch E-Mail konfiguriert – Treffer landen nur im Log")
+        return True
+    if dry:
+        for ad in alerts:
+            log(f"[DRY-RUN] würde melden: {ad['title']} – {fmt_price(ad)} – {ad['url']}")
+        return True
+
+    ok_any = False
+    if topic:
+        server = settings.get("ntfy_server") or "https://ntfy.sh"
+        for ad in alerts:
+            msg = f"{fmt_price(ad)} · {'Vinted' if ad['platform'] == 'vinted' else 'Kleinanzeigen'}"
+            if ad.get("location") and ad["platform"] == "kleinanzeigen":
+                msg += f"\n{ad['location']}"
+            ok_any |= send_ntfy(server, topic, f"{name}: {ad['title']}", msg, ad["url"], ad.get("image"))
+            time.sleep(0.3)
+        if overflow:
+            ok_any |= send_ntfy(server, topic, f"{name}: +{overflow} weitere Treffer",
+                                "Siehe Treffer-Log in der Web-UI.", "https://ntfy.sh")
+    if emails:
+        lines = [f"{len(alerts)} neue Treffer für „{name}“:", ""]
+        for ad in alerts:
+            lines += [f"• {ad['title']} – {fmt_price(ad)}", f"  {ad['url']}", ""]
+        if overflow:
+            lines.append(f"… und {overflow} weitere (siehe Treffer-Log).")
+        ok_any |= send_email(emails, f"[Such-Zentrale] {len(alerts) + overflow} neue Treffer: {name}", "\n".join(lines))
+    return ok_any
+
+
+# ----------------------------------------------------------------------------
+# Hauptprogramm
+# ----------------------------------------------------------------------------
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="nichts senden, nichts speichern")
+    args = ap.parse_args()
+
+    config = load_json(CONFIG_FILE, {})
+    settings = {**DEFAULT_SETTINGS, **(config.get("settings") or {})}
+    if not settings.get("ntfy_topic"):
+        settings["ntfy_topic"] = os.environ.get("NTFY_TOPIC", "")
+    if not settings.get("email_to"):
+        settings["email_to"] = os.environ.get("NOTIFY_EMAIL", "")
+    all_searches = config.get("searches", [])
+    searches = [s for s in all_searches if s.get("active", True)]
+    if not searches:
+        log("Keine aktiven Suchaufträge – nichts zu tun.")
+        return 0
+
+    seen = load_json(SEEN_FILE, {})
+    history = load_json(HISTORY_FILE, [])
+
+    # PLZ -> Orts-ID vorab auflösen (einmal pro PLZ)
+    loc_cache: dict[str, str | None] = {}
+    for s in searches:
+        plz = (s.get("plz") or "").strip()
+        if "kleinanzeigen" in s.get("platforms", []) and plz and plz not in loc_cache \
+                and any(v[0] for v in kl_variants(s)):
+            try:
+                loc_cache[plz] = kl_resolve_location(plz)
+            except Exception as e:  # noqa: BLE001
+                log(f"PLZ-Auflösung {plz} fehlgeschlagen: {e}")
+                loc_cache[plz] = None
+            log(f"PLZ {plz} -> Orts-ID {loc_cache[plz]}")
+
+    jobs = [(s, p) for s in searches for p in s.get("platforms", [])]
+    results = {s["id"]: {"ads": [], "ok": 0, "fail": 0} for s in searches}
+    log(f"{len(searches)} aktive Suchen, {len(jobs)} Abfragen")
+
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+        futures = {ex.submit(run_job, s, p, settings, loc_cache): (s, p) for s, p in jobs}
+        for fut in as_completed(futures):
+            s, p = futures[fut]
+            try:
+                ads = fut.result()
+                results[s["id"]]["ads"].extend(ads)
+                results[s["id"]]["ok"] += 1
+                log(f"[{s['name']}] {p}: {len(ads)} Anzeigen geladen")
+            except Exception as e:  # noqa: BLE001
+                results[s["id"]]["fail"] += 1
+                log(f"[{s['name']}] {p}: FEHLER {e}")
+
+    cap = int(settings.get("max_alerts_per_run") or 10)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    new_history: list[dict] = []
+
+    for s in searches:
+        sid, res = s["id"], results[s["id"]]
+        if res["ok"] == 0:
+            log(f"[{s['name']}] alle Abfragen fehlgeschlagen – übersprungen")
+            continue
+        dedup = {ad["id"]: ad for ad in res["ads"]}
+        matching = [ad for ad in dedup.values() if matches(ad, s)]
+        seen_list = seen.get(sid)
+        first_run = seen_list is None
+        seen_set = set(seen_list or [])
+        new = [ad for ad in matching if ad["id"] not in seen_set]
+        log(f"[{s['name']}] {len(dedup)} geladen, {len(matching)} passen, {len(new)} neu")
+
+        to_alert = [] if (first_run and not s.get("report_existing", True)) else new
+        alerts, overflow = to_alert[:cap], max(0, len(to_alert) - cap)
+
+        delivered = True
+        if alerts:
+            delivered = notify(s, settings, alerts, overflow, args.dry_run)
+        if not delivered:
+            log(f"[{s['name']}] Benachrichtigung fehlgeschlagen – Treffer bleiben ungesehen (nächster Versuch beim nächsten Lauf)")
+            continue
+
+        seen[sid] = (list(seen_list or []) + [ad["id"] for ad in new])[-MAX_SEEN_PER_SEARCH:]
+        for ad in to_alert:
+            new_history.append({
+                "ts": now, "search_id": sid, "search_name": s["name"], "platform": ad["platform"],
+                "ad_id": ad["id"], "title": ad["title"], "price": ad["price"], "currency": ad.get("currency", "EUR"),
+                "url": ad["url"], "image": ad.get("image"), "location": ad.get("location", ""),
+            })
+
+    # Gelöschte Suchen aus seen_ads.json entfernen
+    valid_ids = {s["id"] for s in all_searches}
+    seen = {k: v for k, v in seen.items() if k in valid_ids}
+    history = (new_history + history)[:MAX_HISTORY]
+
+    if args.dry_run:
+        log("Dry-Run: es wird nichts gespeichert.")
+    else:
+        save_json(SEEN_FILE, seen)
+        save_json(HISTORY_FILE, history)
+
+    if jobs and all(r["ok"] == 0 for r in results.values()):
+        log("Alle Abfragen sind fehlgeschlagen.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
