@@ -76,6 +76,30 @@
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
       "report_existing": true
+    },
+    {
+      "id": "09b3f821",
+      "name": "Subwoofer Pioneer",
+      "active": true,
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "Pioneer TS-WX300A",
+        "TS-WX300A"
+      ],
+      "must_include": [],
+      "must_exclude": [
+        "defekt",
+        "bastler"
+      ],
+      "max_price": 100,
+      "plz": "33607",
+      "radius_km": 50,
+      "shipping": "umkreis_oder_versand",
+      "ntfy_topic": "multisearch_ffx781gghx3",
+      "email_to": "dstupnikow@gmail.com",
+      "report_existing": true
     }
   ]
 }
