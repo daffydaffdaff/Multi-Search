@@ -76,29 +76,6 @@
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
       "report_existing": true
-    },
-    {
-      "id": "f5e36972",
-      "name": "Subwoofer",
-      "active": true,
-      "platforms": [
-        "kleinanzeigen"
-      ],
-      "keywords": [
-        "JBL basspro 12"
-      ],
-      "must_include": [],
-      "must_exclude": [
-        "defekt",
-        "Bastler"
-      ],
-      "max_price": 120,
-      "plz": "33607",
-      "radius_km": 50,
-      "shipping": "umkreis_oder_versand",
-      "ntfy_topic": "multisearch_ffx781gghx3",
-      "email_to": "dstupnikow@gmail.com",
-      "report_existing": true
     }
   ]
 }
