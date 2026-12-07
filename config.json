@@ -100,6 +100,26 @@
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
       "report_existing": true
+    },
+    {
+      "id": "a936b168",
+      "name": "test",
+      "active": true,
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "nike schuhe"
+      ],
+      "must_include": [],
+      "must_exclude": [],
+      "max_price": null,
+      "plz": "33602",
+      "radius_km": 50,
+      "shipping": "egal",
+      "ntfy_topic": "multisearch_ffx781gghx3",
+      "email_to": "",
+      "report_existing": true
     }
   ]
 }
