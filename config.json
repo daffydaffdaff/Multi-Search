@@ -3,7 +3,9 @@
     "ntfy_server": "https://ntfy.sh",
     "ntfy_topic": "",
     "email_to": "",
-    "vinted_domains": ["vinted.de"],
+    "vinted_domains": [
+      "vinted.de"
+    ],
     "max_alerts_per_run": 10
   },
   "searches": [
@@ -11,9 +13,15 @@
       "id": "xbox0001",
       "name": "Xbox One S",
       "active": true,
-      "platforms": ["kleinanzeigen"],
-      "keywords": ["xbox one s"],
-      "must_include": ["controller"],
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "xbox one s"
+      ],
+      "must_include": [
+        "controller"
+      ],
       "must_exclude": [],
       "max_price": 60,
       "plz": "33602",
@@ -27,8 +35,15 @@
       "id": "flig0001",
       "name": "fliggsy",
       "active": true,
-      "platforms": ["vinted", "kleinanzeigen"],
-      "keywords": ["fliggsy hoodie", "fliggsy t-shirt", "fliggsy for the people"],
+      "platforms": [
+        "vinted",
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "fliggsy hoodie",
+        "fliggsy t-shirt",
+        "fliggsy for the people"
+      ],
       "must_include": [],
       "must_exclude": [],
       "max_price": null,
@@ -37,6 +52,52 @@
       "shipping": "egal",
       "ntfy_topic": "",
       "email_to": "",
+      "report_existing": true
+    },
+    {
+      "id": "6e51aa6e",
+      "name": "Subwoofer",
+      "active": true,
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "JBL basspro 12"
+      ],
+      "must_include": [],
+      "must_exclude": [
+        "defekt",
+        "Bastler"
+      ],
+      "max_price": 120,
+      "plz": "33607",
+      "radius_km": 50,
+      "shipping": "umkreis_oder_versand",
+      "ntfy_topic": "multisearch_ffx781gghx3",
+      "email_to": "dstupnikow@gmail.com",
+      "report_existing": true
+    },
+    {
+      "id": "f5e36972",
+      "name": "Subwoofer",
+      "active": true,
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "JBL basspro 12"
+      ],
+      "must_include": [],
+      "must_exclude": [
+        "defekt",
+        "Bastler"
+      ],
+      "max_price": 120,
+      "plz": "33607",
+      "radius_km": 50,
+      "shipping": "umkreis_oder_versand",
+      "ntfy_topic": "multisearch_ffx781gghx3",
+      "email_to": "dstupnikow@gmail.com",
       "report_existing": true
     }
   ]
