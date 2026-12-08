@@ -33,7 +33,11 @@
       "min_price": null,
       "kl_urls": [],
       "kl_category": "279",
-      "profile": "console_bundle"
+      "profile": "console_bundle",
+      "main_item": "Xbox one S",
+      "accessory_words": [],
+      "std_excludes": true,
+      "deep_check": false
     },
     {
       "id": "flig0001",
