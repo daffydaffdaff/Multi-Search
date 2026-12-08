@@ -12,7 +12,7 @@
     {
       "id": "xbox0001",
       "name": "Xbox One S",
-      "active": true,
+      "active": false,
       "platforms": [
         "kleinanzeigen"
       ],
