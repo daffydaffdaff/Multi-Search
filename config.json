@@ -115,7 +115,7 @@
       "must_exclude": [],
       "max_price": null,
       "plz": "33602",
-      "radius_km": 50,
+      "radius_km": 200,
       "shipping": "umkreis_oder_versand",
       "ntfy_topic": "",
       "email_to": "",
