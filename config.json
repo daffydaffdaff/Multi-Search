@@ -32,7 +32,8 @@
       "report_existing": true,
       "min_price": null,
       "kl_urls": [],
-      "kl_category": "279"
+      "kl_category": "279",
+      "profile": "console_bundle"
     },
     {
       "id": "flig0001",
