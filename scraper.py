@@ -341,19 +341,23 @@ def split_terms(v) -> list[str]:
     return [t.strip().casefold() for t in (v or []) if t and t.strip()]
 
 
-def matches(ad: dict, search: dict) -> bool:
+def reject_reason(ad: dict, search: dict) -> str | None:
     hay = f"{ad.get('title', '')} {ad.get('description', '')}".casefold()
     for term in split_terms(search.get("must_include")):
         if not any(alt.strip() and alt.strip() in hay for alt in term.split("|")):
-            return False
+            return f"'{term}' fehlt"
     for term in split_terms(search.get("must_exclude")):
         if term in hay:
-            return False
+            return f"enthält '{term}'"
     mp = search.get("max_price")
     if mp and ad.get("price") is not None and (ad.get("currency") or "EUR") == "EUR":
         if ad["price"] > float(mp):
-            return False
-    return True
+            return f"Preis {ad['price']:.0f} € > {mp} €"
+    return None
+
+
+def matches(ad: dict, search: dict) -> bool:
+    return reject_reason(ad, search) is None
 
 
 # ----------------------------------------------------------------------------
@@ -378,6 +382,7 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
     keywords = [split_keyword(k) for k in search.get("keywords", []) if k and k.strip()]
     max_price = search.get("max_price")
     found: dict[str, dict] = {}
+    dropped: list[tuple[str, str]] = []
 
     if platform == "kleinanzeigen":
         plz = (search.get("plz") or "").strip()
@@ -389,8 +394,10 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
             for kw, exact in keywords:
                 for ad in fetch_kleinanzeigen(kw, max_price, plz if use_loc else None, loc_id, radius):
                     if exact and not phrase_ok(ad, kw):
+                        dropped.append((ad["title"], f"Phrase \"{kw}\" nicht zusammenhängend"))
                         continue
                     if need_ship and not ad["ships"]:
+                        dropped.append((ad["title"], "kein Versand erkannt"))
                         continue
                     ad["via"] = "Umkreis" if use_loc else ("Versand" if need_ship else "bundesweit")
                     found.setdefault(ad["id"], ad)
@@ -403,12 +410,16 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
             for kw, exact in keywords:
                 for ad in client.search(kw, max_price):
                     if exact and not phrase_ok(ad, kw):
+                        dropped.append((ad["title"], f"Phrase \"{kw}\" nicht zusammenhängend"))
                         continue
                     found.setdefault(ad["id"], ad)
                 polite_pause()
     else:
         raise RuntimeError(f"Unbekannte Plattform: {platform}")
 
+    if dropped:
+        log(f"  [{search['name']}] {platform}: {len(dropped)} vorab verworfen, z. B.: "
+            + " | ".join(f"{t[:50]} ({r})" for t, r in dropped[:4]))
     return list(found.values())
 
 
@@ -566,7 +577,12 @@ def main() -> int:
             log(f"[{s['name']}] alle Abfragen fehlgeschlagen – übersprungen")
             continue
         dedup = {ad["id"]: ad for ad in res["ads"]}
-        matching = [ad for ad in dedup.values() if matches(ad, s)]
+        matching, rejected = [], []
+        for ad in dedup.values():
+            why = reject_reason(ad, s)
+            (rejected.append((ad, why)) if why else matching.append(ad))
+        for ad, why in rejected[:5]:
+            log(f"  ✗ [{s['name']}] {ad['title'][:60]} – {why}")
         seen_list = seen.get(sid)
         first_run = seen_list is None
         seen_set = set(seen_list or [])
