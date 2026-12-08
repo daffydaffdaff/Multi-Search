@@ -400,11 +400,16 @@ def send_email(to: str, subject: str, body: str) -> bool:
     if not user or not pwd:
         log("E-Mail übersprungen: SMTP_USER/SMTP_PASSWORD fehlen")
         return False
-    host = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-    port = int(os.environ.get("SMTP_PORT", "465"))
+    # Leere Secrets (in GitHub Actions nicht gesetzt) kommen als "" an -> "or" statt Default-Argument
+    host = os.environ.get("SMTP_HOST") or "smtp.gmail.com"
+    try:
+        port = int(os.environ.get("SMTP_PORT") or 465)
+    except ValueError:
+        log("E-Mail-Fehler: SMTP_PORT ist keine Zahl")
+        return False
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("MAIL_FROM", user)
+    msg["From"] = os.environ.get("MAIL_FROM") or user
     msg["To"] = to
     msg.set_content(body)
     try:
@@ -534,7 +539,11 @@ def main() -> int:
 
         delivered = True
         if alerts:
-            delivered = notify(s, settings, alerts, overflow, args.dry_run)
+            try:
+                delivered = notify(s, settings, alerts, overflow, args.dry_run)
+            except Exception as e:  # noqa: BLE001
+                log(f"[{s['name']}] Benachrichtigung abgebrochen: {e}")
+                delivered = False
         if not delivered:
             log(f"[{s['name']}] Benachrichtigung fehlgeschlagen – Treffer bleiben ungesehen (nächster Versuch beim nächsten Lauf)")
             continue
