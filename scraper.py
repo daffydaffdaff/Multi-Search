@@ -223,43 +223,70 @@ def ka_title(art, href: str) -> str:
     return ""
 
 
+def text_of(node) -> str:
+    return node.get_text(" ", strip=True) if node else ""
+
+
 def parse_kleinanzeigen(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
+    rows = (soup.select("#srchrslt-adtable article[data-adid]")
+            or soup.select("article[data-adid]") or soup.select("article.aditem"))
     ads = []
-    cards = soup.select("article[data-adid]") or soup.select("article.aditem") or soup.select("li.ad-listitem article")
-    for art in cards:
-        ad_id = art.get("data-adid")
-        link = art.select_one("a[href*='/s-anzeige/']")
-        href = art.get("data-href") or (link.get("href") if link else None)
-        if not ad_id or not href:
+    for row in rows:
+        ad_id = row.get("data-adid")
+        if not ad_id:
             continue
-        title = ka_title(art, href)
+        link = row.select_one("h3 a, h3 span[data-url]")
+        heading = link.find_parent("h3") if link else None
+        href = (row.get("data-href") or (link.get("href") if link else None)
+                or (link.get("data-url") if link else None) or f"/s-anzeige/x/{ad_id}")
+        title = text_of(link)
+        if not title or title.replace(" ", "").isdigit():
+            title = ka_title(row, href)
         if not title:
             continue
-        price_el = art.select_one("[class*='price-shipping--price'], [class*='aditem-main--middle--price']")
-        desc_el = art.select_one("[class*='middle--description'], [class*='description']")
-        loc_el = art.select_one("[class*='aditem-main--top--left']")
-        price_txt = price_el.get_text(" ", strip=True) if price_el else None
-        if price_txt is None:
-            m = re.search(r"\d[\d.]*(?:,\d{1,2})?\s*€|zu verschenken", art.get_text(" ", strip=True), re.I)
-            price_txt = m.group(0) if m else None
-        img = art.select_one("img")
-        image = None
-        if img:
-            src = img.get("src") or ""
-            image = src if src.startswith("http") else None
+        snippet_node = heading.find_next_sibling("p") if heading else None
+        snippet = text_of(snippet_node) or text_of(row.select_one("[class*='description']"))
+        price_node = row.select_one("p.text-title3.font-strong, [class*='price-shipping--price']")
+        price_txt = text_of(price_node)
+        if not price_txt:
+            m = re.search(r"\d[\d.]*(?:,\d{1,2})?\s*€|zu verschenken", row.get_text(" ", strip=True), re.I)
+            price_txt = m.group(0) if m else ""
+        pin = row.select_one("svg[data-title='locationOutline']")
+        location = text_of(pin.parent) if pin else text_of(row.select_one("[class*='aditem-main--top--left']"))
+        dm = re.search(r"([\d.,]+)\s*km", location)
+        try:
+            distance = float(dm.group(1).replace(",", ".")) if dm else None
+        except ValueError:
+            distance = None
+        img = row.select_one("img")
+        src = (img.get("src") or "") if img else ""
         ads.append({
             "id": f"kl:{ad_id}",
             "platform": "kleinanzeigen",
             "title": title,
-            "description": desc_el.get_text(" ", strip=True) if desc_el else "",
+            "description": snippet,
             "price": parse_price(price_txt),
             "currency": "EUR",
             "url": urljoin(KL_BASE, href),
-            "image": image,
-            "location": loc_el.get_text(" ", strip=True) if loc_el else "",
-            "ships": detect_shipping(art, desc_el, art.select_one("h2")),
+            "image": src if src.startswith("http") else None,
+            "location": location,
+            "distance": distance,
+            "ships": detect_shipping(row, snippet_node, heading),
         })
+    return ads
+
+
+def fetch_kl_url(url: str) -> list[dict]:
+    """Eine fertige Kleinanzeigen-URL (aus dem Browser kopiert) laden und parsen."""
+    r = http_get(new_session(), url)
+    if r.status_code != 200:
+        raise RuntimeError(f"Kleinanzeigen HTTP {r.status_code} für {url}")
+    ads = parse_kleinanzeigen(r.text)
+    if not ads:
+        t = re.search(r"<title>(.*?)</title>", r.text, re.S | re.I)
+        log(f"  DIAGNOSE Kleinanzeigen: 0 Anzeigen geparst | URL {url} | HTML {len(r.text)} Zeichen | "
+            f"<article>: {r.text.count('<article')} | Titel: {(t.group(1).strip()[:80] if t else '–')}")
     return ads
 
 
@@ -375,10 +402,12 @@ def reject_reason(ad: dict, search: dict) -> str | None:
     for term in split_terms(search.get("must_exclude")):
         if term in hay:
             return f"enthält '{term}'"
-    mp = search.get("max_price")
-    if mp and ad.get("price") is not None and (ad.get("currency") or "EUR") == "EUR":
-        if ad["price"] > float(mp):
+    mp, mn = search.get("max_price"), search.get("min_price")
+    if ad.get("price") is not None and (ad.get("currency") or "EUR") == "EUR":
+        if mp and ad["price"] > float(mp):
             return f"Preis {ad['price']:.0f} € > {mp} €"
+        if mn and ad["price"] < float(mn):
+            return f"Preis {ad['price']:.0f} € < {mn} €"
     return None
 
 
@@ -413,7 +442,18 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
     if platform == "kleinanzeigen":
         plz = (search.get("plz") or "").strip()
         radius = int(search.get("radius_km") or 50)
-        for use_loc, need_ship in kl_variants(search):
+        custom = [u.strip() for u in (search.get("kl_urls") or []) if u and u.strip()]
+        for i, url in enumerate(custom, 1):
+            m = re.search(r"l\d+r(\d+)", url)
+            url_radius = int(m.group(1)) if m else None
+            for ad in fetch_kl_url(url):
+                if url_radius and ad.get("distance") is not None and ad["distance"] > url_radius:
+                    dropped.append((ad["title"], f"{ad['distance']:.0f} km > {url_radius} km"))
+                    continue
+                ad["via"] = f"URL {i}"
+                found.setdefault(ad["id"], ad)
+            polite_pause()
+        for use_loc, need_ship in ([] if custom else kl_variants(search)):
             loc_id = loc_cache.get(plz) if use_loc else None
             if use_loc and not loc_id:
                 raise RuntimeError(f"PLZ {plz} konnte nicht aufgelöst werden")
@@ -424,6 +464,9 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
                         continue
                     if need_ship and not ad["ships"]:
                         dropped.append((ad["title"], "kein Versand erkannt"))
+                        continue
+                    if use_loc and ad.get("distance") is not None and ad["distance"] > radius:
+                        dropped.append((ad["title"], f"{ad['distance']:.0f} km > {radius} km"))
                         continue
                     ad["via"] = "Umkreis" if use_loc else ("Versand" if need_ship else "bundesweit")
                     found.setdefault(ad["id"], ad)
@@ -568,7 +611,7 @@ def main() -> int:
     for s in searches:
         plz = (s.get("plz") or "").strip()
         if "kleinanzeigen" in s.get("platforms", []) and plz and plz not in loc_cache \
-                and any(v[0] for v in kl_variants(s)):
+                and not s.get("kl_urls") and any(v[0] for v in kl_variants(s)):
             try:
                 loc_cache[plz] = kl_resolve_location(plz)
             except Exception as e:  # noqa: BLE001

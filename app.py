@@ -144,7 +144,7 @@ def blank_search():
         "id": uuid.uuid4().hex[:8], "name": "", "active": True, "platforms": ["kleinanzeigen"],
         "keywords": [], "must_include": [], "must_exclude": [], "max_price": None,
         "plz": "", "radius_km": 50, "shipping": "egal", "ntfy_topic": "", "email_to": "",
-        "report_existing": True,
+        "report_existing": True, "min_price": None, "kl_urls": [],
     }
 
 
@@ -158,8 +158,13 @@ def validate(v):
         errs.append("Bitte einen Namen vergeben.")
     if not v["platforms"]:
         errs.append("Mindestens eine Plattform wählen.")
-    if not v["keywords"]:
+    if not v["keywords"] and not (v["platforms"] == ["kleinanzeigen"] and v["kl_urls"]):
         errs.append("Mindestens einen Suchbegriff angeben.")
+    for u in v["kl_urls"]:
+        if not u.startswith("https://www.kleinanzeigen.de/"):
+            errs.append(f"Keine Kleinanzeigen-URL: {u[:50]}")
+    if v["min_price"] and v["max_price"] and v["min_price"] > v["max_price"]:
+        errs.append("Minimalpreis ist größer als der Maximalpreis.")
     if v["plz"] and not re.fullmatch(r"\d{5}", v["plz"]):
         errs.append("PLZ muss 5-stellig sein.")
     if "kleinanzeigen" in v["platforms"] and v["shipping"] in ("umkreis", "umkreis_oder_versand") and not v["plz"]:
@@ -190,6 +195,10 @@ def search_form(s, form_key, new=False):
         max_price = st.number_input(
             "Maximalpreis in € (0 = egal)", min_value=0, step=5, value=int(s.get("max_price") or 0)
         )
+        min_price = st.number_input(
+            "Minimalpreis in € (0 = egal)", min_value=0, step=5, value=int(s.get("min_price") or 0),
+            help="Filtert Platzhalterpreise wie 1 € und reines Zubehör.",
+        )
         c1, c2 = st.columns(2)
         plz = c1.text_input("PLZ", value=s.get("plz", ""), max_chars=5)
         radius = int(s.get("radius_km") or 50)
@@ -199,6 +208,13 @@ def search_form(s, form_key, new=False):
             index=list(SHIPPING).index(s.get("shipping", "egal")),
         )
         st.caption("Vinted ist immer Versand – PLZ/Umkreis/Versand-Logik gelten nur für Kleinanzeigen.")
+        with st.expander("Erweitert: eigene Kleinanzeigen-URLs"):
+            kl_urls_txt = st.text_area(
+                "URLs (eine pro Zeile)", value="\n".join(s.get("kl_urls", [])), height=110,
+                help="Such-URL(s), die du auf kleinanzeigen.de mit Kategorie, Umkreis, Versand usw. zusammengeklickt "
+                     "hast. Gesetzt = Suchbegriffe/PLZ/Umkreis/Versand oben gelten NICHT für Kleinanzeigen "
+                     "(Vinted nutzt weiter die Suchbegriffe).",
+            )
         with st.expander("Benachrichtigung (leer = globale Einstellung)"):
             topic = st.text_input("ntfy-Topic", value=s.get("ntfy_topic", ""))
             email = st.text_input("E-Mail (mehrere mit Komma)", value=s.get("email_to", ""))
@@ -228,12 +244,14 @@ def search_form(s, form_key, new=False):
         "must_include": split_csv(must_include),
         "must_exclude": split_csv(must_exclude),
         "max_price": int(max_price) or None,
+        "min_price": int(min_price) or None,
         "plz": plz.strip(),
         "radius_km": radius,
         "shipping": shipping,
         "ntfy_topic": topic.strip(),
         "email_to": email.strip(),
         "report_existing": report_existing,
+        "kl_urls": [u.strip() for u in kl_urls_txt.splitlines() if u.strip()],
     }
     return action, values, confirm
 
