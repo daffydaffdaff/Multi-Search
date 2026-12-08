@@ -44,7 +44,9 @@
         "fliggsy t-shirt",
         "\"fliggsy for the people\""
       ],
-      "must_include": [],
+      "must_include": [
+        "fliggsy"
+      ],
       "must_exclude": [],
       "max_price": null,
       "plz": "",
