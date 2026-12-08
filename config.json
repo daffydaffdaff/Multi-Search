@@ -29,7 +29,10 @@
       "shipping": "umkreis_oder_versand",
       "ntfy_topic": "",
       "email_to": "",
-      "report_existing": true
+      "report_existing": true,
+      "min_price": null,
+      "kl_urls": [],
+      "kl_category": "279"
     },
     {
       "id": "flig0001",
