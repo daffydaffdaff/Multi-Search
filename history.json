@@ -1,5 +1,18 @@
 [
   {
+    "ts": "2026-12-08T00:10:58+00:00",
+    "search_id": "a936b168",
+    "search_name": "test",
+    "platform": "kleinanzeigen",
+    "ad_id": "kl:3593487702",
+    "title": "6",
+    "price": 26.0,
+    "currency": "EUR",
+    "url": "https://www.kleinanzeigen.de/s-anzeige/nike-dual-fusion-schuhe-groesse-40/3593487702-19-4719",
+    "image": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/92/92d4ecb0-f900-43c3-809e-4f44866018f4?rule=$_2.AUTO",
+    "location": ""
+  },
+  {
     "ts": "2026-12-08T00:08:48+00:00",
     "search_id": "flig0001",
     "search_name": "fliggsy",
