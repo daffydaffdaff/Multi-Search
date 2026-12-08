@@ -33,6 +33,8 @@ from urllib.parse import quote, unquote, urljoin
 import requests
 from bs4 import BeautifulSoup
 
+import categories
+
 ROOT = Path(__file__).resolve().parent
 CONFIG_FILE = ROOT / "config.json"
 SEEN_FILE = ROOT / "seen_ads.json"
@@ -171,15 +173,21 @@ def kl_resolve_location(plz: str) -> str | None:
     return None
 
 
-def kl_url(keyword: str, max_price, plz: str | None, loc_id: str | None, radius: int | None, with_price=True) -> str:
+def kl_url(keyword: str, max_price, plz: str | None, loc_id: str | None, radius: int | None,
+           with_price=True, cat: dict | None = None, ship=False) -> str:
     slug = quote("-".join(keyword.strip().lower().split()), safe="-")
     price = int(max_price) if (max_price and with_price) else None
-    if loc_id:
-        parts = [f"s-{plz}"] + ([f"preis::{price}"] if price else []) + [slug, f"k0l{loc_id}r{int(radius or 50)}"]
+    tail = "k0" + (f"c{cat['id']}" if cat else "") + (f"l{loc_id}r{int(radius or 50)}" if loc_id else "")
+    if cat and ship and cat["id"] in categories.SHIP_ATTR:
+        tail += f"+{categories.SHIP_ATTR[cat['id']]}.versand_s:ja"
+    if cat:
+        parts = [f"s-{cat['slug']}"] + ([plz] if loc_id else []) + ([f"preis::{price}"] if price else []) + [slug, tail]
+    elif loc_id:
+        parts = [f"s-{plz}"] + ([f"preis::{price}"] if price else []) + [slug, tail]
     elif price:
-        parts = [f"s-preis::{price}", slug, "k0"]
+        parts = [f"s-preis::{price}", slug, tail]
     else:
-        parts = [f"s-{slug}", "k0"]
+        parts = [f"s-{slug}", tail]
     return f"{KL_BASE}/" + "/".join(parts)
 
 
@@ -290,12 +298,12 @@ def fetch_kl_url(url: str) -> list[dict]:
     return ads
 
 
-def fetch_kleinanzeigen(keyword, max_price, plz, loc_id, radius) -> list[dict]:
+def fetch_kleinanzeigen(keyword, max_price, plz, loc_id, radius, cat=None, ship=False) -> list[dict]:
     s = new_session()
-    url = kl_url(keyword, max_price, plz, loc_id, radius)
+    url = kl_url(keyword, max_price, plz, loc_id, radius, cat=cat, ship=ship)
     r = http_get(s, url)
     if r.status_code == 404 and max_price:
-        r = http_get(s, kl_url(keyword, max_price, plz, loc_id, radius, with_price=False))
+        r = http_get(s, kl_url(keyword, max_price, plz, loc_id, radius, with_price=False, cat=cat, ship=ship))
     if r.status_code != 200:
         raise RuntimeError(f"Kleinanzeigen HTTP {r.status_code} für {url}")
     ads = parse_kleinanzeigen(r.text)
@@ -453,16 +461,18 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
                 ad["via"] = f"URL {i}"
                 found.setdefault(ad["id"], ad)
             polite_pause()
+        cat = categories.by_id(search.get("kl_category"))
         for use_loc, need_ship in ([] if custom else kl_variants(search)):
+            url_ship = bool(need_ship and cat and cat["id"] in categories.SHIP_ATTR)
             loc_id = loc_cache.get(plz) if use_loc else None
             if use_loc and not loc_id:
                 raise RuntimeError(f"PLZ {plz} konnte nicht aufgelöst werden")
             for kw, exact in keywords:
-                for ad in fetch_kleinanzeigen(kw, max_price, plz if use_loc else None, loc_id, radius):
+                for ad in fetch_kleinanzeigen(kw, max_price, plz if use_loc else None, loc_id, radius, cat, url_ship):
                     if exact and not phrase_ok(ad, kw):
                         dropped.append((ad["title"], f"Phrase \"{kw}\" nicht zusammenhängend"))
                         continue
-                    if need_ship and not ad["ships"]:
+                    if need_ship and not url_ship and not ad["ships"]:
                         dropped.append((ad["title"], "kein Versand erkannt"))
                         continue
                     if use_loc and ad.get("distance") is not None and ad["distance"] > radius:

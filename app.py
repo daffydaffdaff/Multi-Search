@@ -18,6 +18,8 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 from github import Auth, Github, GithubException
 
+import categories
+
 st.set_page_config(page_title="Such-Zentrale", page_icon="🔎", layout="centered")
 
 TZ = ZoneInfo("Europe/Berlin")
@@ -144,7 +146,7 @@ def blank_search():
         "id": uuid.uuid4().hex[:8], "name": "", "active": True, "platforms": ["kleinanzeigen"],
         "keywords": [], "must_include": [], "must_exclude": [], "max_price": None,
         "plz": "", "radius_km": 50, "shipping": "egal", "ntfy_topic": "", "email_to": "",
-        "report_existing": True, "min_price": None, "kl_urls": [],
+        "report_existing": True, "min_price": None, "kl_urls": [], "kl_category": "",
     }
 
 
@@ -199,6 +201,15 @@ def search_form(s, form_key, new=False):
             "Minimalpreis in € (0 = egal)", min_value=0, step=5, value=int(s.get("min_price") or 0),
             help="Filtert Platzhalterpreise wie 1 € und reines Zubehör.",
         )
+        cat_ids = [""] + [c["id"] for c in categories.CATEGORIES]
+        cat_names = {"": "Alle Kategorien"} | {c["id"]: categories.label(c) for c in categories.CATEGORIES}
+        cur = str(s.get("kl_category") or "")
+        kl_category = st.selectbox(
+            "Kategorie (Kleinanzeigen)", cat_ids, format_func=cat_names.get,
+            index=cat_ids.index(cur) if cur in cat_ids else 0,
+            help="Standard: alle Kategorien. Eine Kategorie (z. B. Konsolen) filtert Zubehör und Fehltreffer heraus. "
+                 "Tipp: Auf dem Handy in das Feld tippen und lostippen zum Suchen.",
+        )
         c1, c2 = st.columns(2)
         plz = c1.text_input("PLZ", value=s.get("plz", ""), max_chars=5)
         radius = int(s.get("radius_km") or 50)
@@ -207,7 +218,7 @@ def search_form(s, form_key, new=False):
             "Versand-Logik (Kleinanzeigen)", list(SHIPPING), format_func=SHIPPING.get,
             index=list(SHIPPING).index(s.get("shipping", "egal")),
         )
-        st.caption("Vinted ist immer Versand – PLZ/Umkreis/Versand-Logik gelten nur für Kleinanzeigen.")
+        st.caption("Vinted ist immer Versand – Kategorie/PLZ/Umkreis/Versand-Logik gelten nur für Kleinanzeigen.")
         with st.expander("Erweitert: eigene Kleinanzeigen-URLs"):
             kl_urls_txt = st.text_area(
                 "URLs (eine pro Zeile)", value="\n".join(s.get("kl_urls", [])), height=110,
@@ -252,6 +263,7 @@ def search_form(s, form_key, new=False):
         "email_to": email.strip(),
         "report_existing": report_existing,
         "kl_urls": [u.strip() for u in kl_urls_txt.splitlines() if u.strip()],
+        "kl_category": kl_category,
     }
     return action, values, confirm
 
