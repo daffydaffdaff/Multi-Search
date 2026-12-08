@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from pathlib import Path
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, unquote, urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -203,6 +203,26 @@ def detect_shipping(art, *skip) -> bool:
     return False
 
 
+def ka_title(art, href: str) -> str:
+    """Titel robust bestimmen: Überschrift > längster Link-Text > URL-Slug > Bild-Alt (nie nur Zahlen)."""
+    cands = []
+    h2 = art.select_one("h2")
+    if h2:
+        cands.append(h2.get_text(" ", strip=True))
+    links = [a.get_text(" ", strip=True) for a in art.select("a[href*='/s-anzeige/']")]
+    cands += sorted(links, key=len, reverse=True)
+    m = re.search(r"/s-anzeige/([^/]+)/", href or "")
+    if m:
+        cands.append(unquote(m.group(1)).replace("-", " "))
+    img = art.select_one("img")
+    if img and img.get("alt"):
+        cands.append(img["alt"].strip())
+    for c in cands:
+        if c and len(c) >= 3 and not c.replace(" ", "").isdigit():
+            return c
+    return ""
+
+
 def parse_kleinanzeigen(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     ads = []
@@ -213,8 +233,8 @@ def parse_kleinanzeigen(html: str) -> list[dict]:
         href = art.get("data-href") or (link.get("href") if link else None)
         if not ad_id or not href:
             continue
-        title_el = art.select_one(".text-module-begin a, a.ellipsis, h2 a") or link
-        if not title_el:
+        title = ka_title(art, href)
+        if not title:
             continue
         price_el = art.select_one("[class*='price-shipping--price'], [class*='aditem-main--middle--price']")
         desc_el = art.select_one("[class*='middle--description'], [class*='description']")
@@ -231,14 +251,14 @@ def parse_kleinanzeigen(html: str) -> list[dict]:
         ads.append({
             "id": f"kl:{ad_id}",
             "platform": "kleinanzeigen",
-            "title": title_el.get_text(" ", strip=True),
+            "title": title,
             "description": desc_el.get_text(" ", strip=True) if desc_el else "",
             "price": parse_price(price_txt),
             "currency": "EUR",
             "url": urljoin(KL_BASE, href),
             "image": image,
             "location": loc_el.get_text(" ", strip=True) if loc_el else "",
-            "ships": detect_shipping(art, desc_el, title_el),
+            "ships": detect_shipping(art, desc_el, art.select_one("h2")),
         })
     return ads
 
@@ -275,6 +295,9 @@ def kl_variants(search: dict) -> list[tuple[bool, bool]]:
 # ----------------------------------------------------------------------------
 # Vinted
 # ----------------------------------------------------------------------------
+VINTED_ITEM_RE = re.compile(r"items\\?/(\d{6,})-([\w%\-]+)")
+
+
 class VintedClient:
     def __init__(self, domain: str):
         self.domain = domain
@@ -288,14 +311,17 @@ class VintedClient:
         self.ready = True
 
     def search(self, keyword: str, max_price) -> list[dict]:
+        """Vinted hat /api/v2/catalog/items abgeschaltet -> normale /catalog-Seite lesen,
+        Artikel-ID + Titel (aus dem URL-Slug) herausziehen."""
         if not self.ready:
             self._init()
-        params = {"search_text": keyword, "order": "newest_first", "per_page": 30, "page": 1}
+        params = {"search_text": keyword, "order": "newest_first"}
         if max_price and self.domain in EURO_DOMAINS:
             params["price_to"] = int(max_price)
+        html_headers = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
         r = None
         for attempt in range(2):
-            r = http_get(self.s, f"{self.base}/api/v2/catalog/items", params=params)
+            r = http_get(self.s, f"{self.base}/catalog", params=params, headers=html_headers)
             if r.status_code in (401, 403) and attempt == 0:
                 time.sleep(2)
                 self._init()
@@ -303,33 +329,33 @@ class VintedClient:
             break
         if r is None or r.status_code != 200:
             raise RuntimeError(f"Vinted ({self.domain}) HTTP {getattr(r, 'status_code', '?')}")
-        try:
-            items = r.json().get("items", [])
-        except ValueError:
-            raise RuntimeError(f"Vinted ({self.domain}): Antwort ist kein JSON (evtl. Bot-Schutz)")
-        if not items:
-            log(f"  DIAGNOSE Vinted ({self.domain}): 0 Items für '{keyword}' | Antwort-Keys: {list(r.json().keys())[:6]}")
-        return [self._parse(i) for i in items if i.get("id")]
 
-    def _parse(self, it: dict) -> dict:
-        p = it.get("price")
-        if isinstance(p, dict):
-            price, cur = to_float(p.get("amount")), p.get("currency_code")
-        else:
-            price, cur = to_float(p), it.get("currency")
-        desc = " ".join(str(it.get(k) or "") for k in ("brand_title", "size_title", "status"))
-        return {
-            "id": f"vi:{it['id']}",
-            "platform": "vinted",
-            "title": str(it.get("title") or ""),
-            "description": desc.strip(),
-            "price": price,
-            "currency": cur or "EUR",
-            "url": urljoin(self.base, it.get("url") or f"/items/{it['id']}"),
-            "image": (it.get("photo") or {}).get("url"),
-            "location": self.domain,
-            "ships": True,
-        }
+        items: dict[str, dict] = {}
+        for m in VINTED_ITEM_RE.finditer(r.text):
+            item_id, slug = m.group(1), m.group(2)
+            if item_id in items:
+                continue
+            items[item_id] = {
+                "id": f"vi:{item_id}",
+                "platform": "vinted",
+                "title": unquote(slug).replace("-", " "),
+                "description": "",
+                "price": None,  # steht nicht in der Katalogseite; price_to filtert bereits in der Abfrage
+                "currency": "EUR",
+                "url": f"{self.base}/items/{item_id}-{slug}",
+                "image": None,
+                "location": self.domain,
+                "ships": True,
+            }
+            if len(items) >= 40:
+                break
+        if not items:
+            t = re.search(r"<title>(.*?)</title>", r.text, re.S)
+            low = r.text.lower()
+            log(f"  DIAGNOSE Vinted ({self.domain}) '{keyword}': HTTP {r.status_code}, {len(r.text)} Zeichen, "
+                f"Titel: {t.group(1).strip()[:80] if t else '–'}, '/items/' {r.text.count('/items/')}x, "
+                f"Block-Hinweis: {any(w in low for w in ('captcha', 'datadome', 'cloudflare', 'access denied'))}")
+        return list(items.values())
 
 
 # ----------------------------------------------------------------------------
