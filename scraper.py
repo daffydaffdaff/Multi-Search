@@ -186,21 +186,27 @@ def kl_url(keyword: str, max_price, plz: str | None, loc_id: str | None, radius:
 def parse_kleinanzeigen(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     ads = []
-    for art in soup.select("article.aditem"):
+    cards = soup.select("article[data-adid]") or soup.select("article.aditem") or soup.select("li.ad-listitem article")
+    for art in cards:
         ad_id = art.get("data-adid")
-        href = art.get("data-href")
+        link = art.select_one("a[href*='/s-anzeige/']")
+        href = art.get("data-href") or (link.get("href") if link else None)
         if not ad_id or not href:
             continue
-        title_el = art.select_one(".text-module-begin a, a.ellipsis, h2 a")
+        title_el = art.select_one(".text-module-begin a, a.ellipsis, h2 a") or link
         if not title_el:
             continue
-        price_el = art.select_one(".aditem-main--middle--price-shipping--price, .aditem-main--middle--price")
-        desc_el = art.select_one(".aditem-main--middle--description")
-        loc_el = art.select_one(".aditem-main--top--left")
+        price_el = art.select_one("[class*='price-shipping--price'], [class*='aditem-main--middle--price']")
+        desc_el = art.select_one("[class*='middle--description'], [class*='description']")
+        loc_el = art.select_one("[class*='aditem-main--top--left']")
         ship_area = " ".join(
             el.get_text(" ", strip=True)
-            for el in art.select(".aditem-main--middle--price-shipping, .aditem-main--bottom")
+            for el in art.select("[class*='price-shipping'], [class*='aditem-main--bottom']")
         ) or art.get_text(" ", strip=True)
+        price_txt = price_el.get_text(" ", strip=True) if price_el else None
+        if price_txt is None:
+            m = re.search(r"\d[\d.]*(?:,\d{1,2})?\s*€|zu verschenken", art.get_text(" ", strip=True), re.I)
+            price_txt = m.group(0) if m else None
         img = art.select_one("img")
         image = None
         if img:
@@ -211,7 +217,7 @@ def parse_kleinanzeigen(html: str) -> list[dict]:
             "platform": "kleinanzeigen",
             "title": title_el.get_text(" ", strip=True),
             "description": desc_el.get_text(" ", strip=True) if desc_el else "",
-            "price": parse_price(price_el.get_text(" ", strip=True) if price_el else None),
+            "price": parse_price(price_txt),
             "currency": "EUR",
             "url": urljoin(KL_BASE, href),
             "image": image,
@@ -229,7 +235,12 @@ def fetch_kleinanzeigen(keyword, max_price, plz, loc_id, radius) -> list[dict]:
         r = http_get(s, kl_url(keyword, max_price, plz, loc_id, radius, with_price=False))
     if r.status_code != 200:
         raise RuntimeError(f"Kleinanzeigen HTTP {r.status_code} für {url}")
-    return parse_kleinanzeigen(r.text)
+    ads = parse_kleinanzeigen(r.text)
+    if not ads:
+        t = re.search(r"<title>(.*?)</title>", r.text, re.S | re.I)
+        log(f"  DIAGNOSE Kleinanzeigen: 0 Anzeigen geparst | URL {url} | HTML {len(r.text)} Zeichen | "
+            f"<article>: {r.text.count('<article')} | Titel: {(t.group(1).strip()[:80] if t else '–')}")
+    return ads
 
 
 def kl_variants(search: dict) -> list[tuple[bool, bool]]:
@@ -276,7 +287,13 @@ class VintedClient:
             break
         if r is None or r.status_code != 200:
             raise RuntimeError(f"Vinted ({self.domain}) HTTP {getattr(r, 'status_code', '?')}")
-        return [self._parse(i) for i in r.json().get("items", []) if i.get("id")]
+        try:
+            items = r.json().get("items", [])
+        except ValueError:
+            raise RuntimeError(f"Vinted ({self.domain}): Antwort ist kein JSON (evtl. Bot-Schutz)")
+        if not items:
+            log(f"  DIAGNOSE Vinted ({self.domain}): 0 Items für '{keyword}' | Antwort-Keys: {list(r.json().keys())[:6]}")
+        return [self._parse(i) for i in items if i.get("id")]
 
     def _parse(self, it: dict) -> dict:
         p = it.get("price")
