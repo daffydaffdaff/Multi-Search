@@ -1,7 +1,7 @@
 {
   "settings": {
     "ntfy_server": "https://ntfy.sh",
-    "ntfy_topic": "",
+    "ntfy_topic": "multisearch_ffx781gghx3",
     "email_to": "",
     "vinted_domains": [
       "vinted.de"
