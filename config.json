@@ -114,7 +114,7 @@
     {
       "id": "79a65247",
       "name": "babybrain. test",
-      "active": true,
+      "active": false,
       "platforms": [
         "kleinanzeigen"
       ],
@@ -129,7 +129,14 @@
       "shipping": "umkreis_oder_versand",
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "",
-      "report_existing": true
+      "report_existing": true,
+      "min_price": null,
+      "kl_urls": [],
+      "kl_category": "",
+      "main_item": "",
+      "accessory_words": [],
+      "std_excludes": true,
+      "deep_check": false
     }
   ]
 }
