@@ -183,6 +183,26 @@ def kl_url(keyword: str, max_price, plz: str | None, loc_id: str | None, radius:
     return f"{KL_BASE}/" + "/".join(parts)
 
 
+SHIP_RE = re.compile(r"(^|\+\s*)versand(\s+möglich|\s+ab\b|\s*:|$)", re.I)
+
+
+def detect_shipping(art, *skip) -> bool:
+    """Versand nur erkennen, wenn ein KURZES Badge/Label es sagt – nicht irgendwo in Titel/Beschreibung."""
+    skip = [x for x in skip if x is not None]
+    for el in art.find_all(["span", "p", "div", "li"]):
+        if any(el is x or any(p is x for p in el.parents) for x in skip):
+            continue
+        txt = el.get_text(" ", strip=True)
+        if not txt or len(txt) > 45:
+            continue
+        t = txt.casefold()
+        if "kein versand" in t or "nur abholung" in t or "versand nicht" in t:
+            continue
+        if "versand möglich" in t or SHIP_RE.search(t):
+            return True
+    return False
+
+
 def parse_kleinanzeigen(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     ads = []
@@ -199,10 +219,6 @@ def parse_kleinanzeigen(html: str) -> list[dict]:
         price_el = art.select_one("[class*='price-shipping--price'], [class*='aditem-main--middle--price']")
         desc_el = art.select_one("[class*='middle--description'], [class*='description']")
         loc_el = art.select_one("[class*='aditem-main--top--left']")
-        ship_area = " ".join(
-            el.get_text(" ", strip=True)
-            for el in art.select("[class*='price-shipping'], [class*='aditem-main--bottom']")
-        ) or art.get_text(" ", strip=True)
         price_txt = price_el.get_text(" ", strip=True) if price_el else None
         if price_txt is None:
             m = re.search(r"\d[\d.]*(?:,\d{1,2})?\s*€|zu verschenken", art.get_text(" ", strip=True), re.I)
@@ -222,7 +238,7 @@ def parse_kleinanzeigen(html: str) -> list[dict]:
             "url": urljoin(KL_BASE, href),
             "image": image,
             "location": loc_el.get_text(" ", strip=True) if loc_el else "",
-            "ships": "versand" in ship_area.casefold(),
+            "ships": detect_shipping(art, desc_el, title_el),
         })
     return ads
 
@@ -343,8 +359,23 @@ def matches(ad: dict, search: dict) -> bool:
 # ----------------------------------------------------------------------------
 # Suchjob (läuft im Thread)
 # ----------------------------------------------------------------------------
+def split_keyword(kw: str) -> tuple[str, bool]:
+    """'"fliggsy for the people"' -> ('fliggsy for the people', True): in Anführungszeichen = exakte Wortfolge."""
+    kw = kw.strip()
+    m = re.fullmatch(r'["“”„](.+?)["“”„]', kw)
+    return (m.group(1).strip(), True) if m else (kw, False)
+
+
+def norm_text(t: str) -> str:
+    return " ".join(re.sub(r"[^\w]+", " ", t.casefold()).split())
+
+
+def phrase_ok(ad: dict, phrase: str) -> bool:
+    return norm_text(phrase) in norm_text(f"{ad.get('title', '')} {ad.get('description', '')}")
+
+
 def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> list[dict]:
-    keywords = [k.strip() for k in search.get("keywords", []) if k and k.strip()]
+    keywords = [split_keyword(k) for k in search.get("keywords", []) if k and k.strip()]
     max_price = search.get("max_price")
     found: dict[str, dict] = {}
 
@@ -355,10 +386,13 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
             loc_id = loc_cache.get(plz) if use_loc else None
             if use_loc and not loc_id:
                 raise RuntimeError(f"PLZ {plz} konnte nicht aufgelöst werden")
-            for kw in keywords:
+            for kw, exact in keywords:
                 for ad in fetch_kleinanzeigen(kw, max_price, plz if use_loc else None, loc_id, radius):
+                    if exact and not phrase_ok(ad, kw):
+                        continue
                     if need_ship and not ad["ships"]:
                         continue
+                    ad["via"] = "Umkreis" if use_loc else ("Versand" if need_ship else "bundesweit")
                     found.setdefault(ad["id"], ad)
                 polite_pause()
 
@@ -366,8 +400,10 @@ def run_job(search: dict, platform: str, settings: dict, loc_cache: dict) -> lis
         domains = settings.get("vinted_domains") or ["vinted.de"]
         for domain in domains:
             client = VintedClient(domain)
-            for kw in keywords:
+            for kw, exact in keywords:
                 for ad in client.search(kw, max_price):
+                    if exact and not phrase_ok(ad, kw):
+                        continue
                     found.setdefault(ad["id"], ad)
                 polite_pause()
     else:
@@ -449,6 +485,8 @@ def notify(search: dict, settings: dict, alerts: list[dict], overflow: int, dry:
             msg = f"{fmt_price(ad)} · {'Vinted' if ad['platform'] == 'vinted' else 'Kleinanzeigen'}"
             if ad.get("location") and ad["platform"] == "kleinanzeigen":
                 msg += f"\n{ad['location']}"
+            if ad.get("via"):
+                msg += f" · {ad['via']}"
             ok_any |= send_ntfy(server, topic, f"{name}: {ad['title']}", msg, ad["url"], ad.get("image"))
             time.sleep(0.3)
         if overflow:
@@ -457,7 +495,8 @@ def notify(search: dict, settings: dict, alerts: list[dict], overflow: int, dry:
     if emails:
         lines = [f"{len(alerts)} neue Treffer für „{name}“:", ""]
         for ad in alerts:
-            lines += [f"• {ad['title']} – {fmt_price(ad)}", f"  {ad['url']}", ""]
+            via = f" [{ad['via']}]" if ad.get("via") else ""
+            lines += [f"• {ad['title']} – {fmt_price(ad)}{via}", f"  {ad['url']}", ""]
         if overflow:
             lines.append(f"… und {overflow} weitere (siehe Treffer-Log).")
         ok_any |= send_email(emails, f"[Such-Zentrale] {len(alerts) + overflow} neue Treffer: {name}", "\n".join(lines))
@@ -554,6 +593,7 @@ def main() -> int:
                 "ts": now, "search_id": sid, "search_name": s["name"], "platform": ad["platform"],
                 "ad_id": ad["id"], "title": ad["title"], "price": ad["price"], "currency": ad.get("currency", "EUR"),
                 "url": ad["url"], "image": ad.get("image"), "location": ad.get("location", ""),
+                "via": ad.get("via", ""),
             })
 
     # Gelöschte Suchen aus seen_ads.json entfernen

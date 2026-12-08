@@ -176,7 +176,7 @@ def search_form(s, form_key, new=False):
         )
         keywords_txt = st.text_area(
             "Suchbegriffe (einer pro Zeile)", value="\n".join(s["keywords"]), height=90,
-            help="Jede Zeile ist eine eigene Suchanfrage auf den gewählten Plattformen.",
+            help='Jede Zeile ist eine eigene Suchanfrage. In Anführungszeichen ("fliggsy for the people") muss genau diese Wortfolge im Titel/Text stehen.',
         )
         must_include = st.text_input(
             "Muss enthalten (Positiv-Keywords)", value=", ".join(s["must_include"]),
