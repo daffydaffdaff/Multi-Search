@@ -1,5 +1,19 @@
 [
   {
+    "ts": "2026-12-08T00:45:45+00:00",
+    "search_id": "xbox0001",
+    "search_name": "Xbox One S",
+    "platform": "kleinanzeigen",
+    "ad_id": "kl:3592629241",
+    "title": "Ladestation für Xbox Series X/S & One mit 2 Akkus 3360mWh",
+    "price": 33.0,
+    "currency": "EUR",
+    "url": "https://www.kleinanzeigen.de/s-anzeige/ladestation-fuer-xbox-series-x-s-one-mit-2-akkus-3360mwh/3592629241-279-7481",
+    "image": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/22/22b1c48b-6dbd-470a-a35e-702e7f5cfffa?rule=$_2.AUTO",
+    "location": "94034 Passau",
+    "via": "Versand"
+  },
+  {
     "ts": "2026-12-08T00:36:36+00:00",
     "search_id": "xbox0001",
     "search_name": "Xbox One S",
