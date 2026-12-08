@@ -100,6 +100,26 @@
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
       "report_existing": true
+    },
+    {
+      "id": "79a65247",
+      "name": "babybrain. test",
+      "active": true,
+      "platforms": [
+        "kleinanzeigen"
+      ],
+      "keywords": [
+        "\"babybrain hoodie\""
+      ],
+      "must_include": [],
+      "must_exclude": [],
+      "max_price": null,
+      "plz": "33602",
+      "radius_km": 50,
+      "shipping": "umkreis_oder_versand",
+      "ntfy_topic": "",
+      "email_to": "",
+      "report_existing": true
     }
   ]
 }
