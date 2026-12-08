@@ -1,5 +1,19 @@
 [
   {
+    "ts": "2026-12-08T17:35:40+00:00",
+    "search_id": "xbox0001",
+    "search_name": "Xbox One S",
+    "platform": "kleinanzeigen",
+    "ad_id": "kl:3594079323",
+    "title": "Xbox One S Konsole mit 1 Controller (Schnellverkauf)",
+    "price": 50.0,
+    "currency": "EUR",
+    "url": "https://www.kleinanzeigen.de/s-anzeige/xbox-one-s-konsole-mit-1-controller-schnellverkauf-/3594079323-279-1912",
+    "image": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/71/71e6c5a0-f007-484a-ae58-cf2a67171ad4?rule=$_2.AUTO",
+    "location": "49497 Mettingen",
+    "via": "Versand"
+  },
+  {
     "ts": "2026-12-08T08:40:58+00:00",
     "search_id": "xbox0001",
     "search_name": "Xbox One S",
