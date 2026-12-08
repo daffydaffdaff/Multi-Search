@@ -146,7 +146,7 @@ def blank_search():
         "id": uuid.uuid4().hex[:8], "name": "", "active": True, "platforms": ["kleinanzeigen"],
         "keywords": [], "must_include": [], "must_exclude": [], "max_price": None,
         "plz": "", "radius_km": 50, "shipping": "egal", "ntfy_topic": "", "email_to": "",
-        "report_existing": True, "min_price": None, "kl_urls": [], "kl_category": "", "profile": "",
+        "report_existing": True, "min_price": None, "kl_urls": [], "kl_category": "", "profile": "", "main_item": "", "accessory_words": [], "std_excludes": True, "deep_check": True,
     }
 
 
@@ -229,13 +229,27 @@ def search_form(s, form_key, new=False):
         with st.expander("Benachrichtigung (leer = globale Einstellung)"):
             topic = st.text_input("ntfy-Topic", value=s.get("ntfy_topic", ""))
             email = st.text_input("E-Mail (mehrere mit Komma)", value=s.get("email_to", ""))
-        profiles = {"": "Keins", "console_bundle": "Konsole mit Controller (ohne Zubehör, defekt, Leerkarton)"}
-        profile = st.selectbox(
-            "Filter-Profil", list(profiles), format_func=profiles.get,
-            index=list(profiles).index(s.get("profile") or ""),
-            help="Übernimmt die Text-Regeln deines alten Xbox-Bots: reines Zubehör (Controller, Ladeschale, Headset …), "
-                 "Gesuche, „defekt“ und „ohne Controller“ fliegen raus; es muss eine Konsole erkennbar sein.",
-        )
+        with st.expander("🎯 Präzisions-Filter (Hauptartikel, Zubehör aussortieren)"):
+            main_item = st.text_input(
+                "Hauptartikel", value=s.get("main_item", ""), placeholder="z. B. Xbox One S",
+                help="Was du eigentlich kaufen willst. Treffer, die den Hauptartikel nicht nennen oder nur Zubehör dafür "
+                     "sind (Hülle, Controller, Ladeschale …), werden aussortiert. Mehrere Varianten mit Komma.",
+            )
+            acc_words = st.text_area(
+                "Zubehör-Wörter (leer = Standardliste)", value=", ".join(s.get("accessory_words", [])), height=70,
+                placeholder="controller, hülle, case, ladekabel, ladegerät, ladeschale, netzteil, kabel, adapter, akku, headset …",
+                help="Ein Titel mit so einem Wort gilt als reines Zubehör – es sei denn, er enthält „mit“, „inkl.“, „+“, "
+                     "„Set“ oder eine Speichergröße (z. B. „Xbox One S mit Controller“). Gilt nur, wenn ein Hauptartikel gesetzt ist.",
+            )
+            std_excludes = st.checkbox(
+                "Standard-Ausschlüsse (defekt, kaputt, Bastler, „funktioniert nicht“, leerer Karton)",
+                value=s.get("std_excludes", True),
+            )
+            deep_check = st.checkbox(
+                "Beschreibung der Anzeige prüfen (genauer, Kleinanzeigen)", value=s.get("deep_check", False),
+                help="Lädt bei neuen Treffern die ganze Anzeige und prüft Text und „Muss enthalten“ dort. "
+                     "Max. 10 Anzeigen pro Lauf, der Rest kommt im nächsten Lauf.",
+            )
         report_existing = st.checkbox(
             "Beim ersten Lauf bestehende Treffer melden", value=s.get("report_existing", True)
         )
@@ -271,7 +285,10 @@ def search_form(s, form_key, new=False):
         "report_existing": report_existing,
         "kl_urls": [u.strip() for u in kl_urls_txt.splitlines() if u.strip()],
         "kl_category": kl_category,
-        "profile": profile,
+        "main_item": main_item.strip(),
+        "accessory_words": split_csv(acc_words.replace("\n", ",")),
+        "std_excludes": std_excludes,
+        "deep_check": deep_check,
     }
     return action, values, confirm
 

@@ -439,14 +439,86 @@ def profile_reject(ad: dict) -> str | None:
     return None
 
 
-def reject_reason(ad: dict, search: dict) -> str | None:
-    hay = f"{ad.get('title', '')} {ad.get('description', '')}".casefold()
+# ----------------------------------------------------------------------------
+# Hauptartikel-Filter (für jeden Artikel nutzbar)
+# ----------------------------------------------------------------------------
+MAX_DETAILS_PER_RUN = 10   # Detailseiten pro Lauf (insgesamt) – schont Kleinanzeigen
+DEFAULT_ACCESSORY = ("controller, gamepad, hülle, case, schutzfolie, folie, panzerglas, ladekabel, ladegerät, "
+                     "ladeschale, ladestation, netzteil, kabel, adapter, akku, headset, kopfhörer, halterung, "
+                     "ständer, dock, tasche, skin, fernbedienung")
+DEFAULT_EXCLUDE = ["defekt", "kaputt", "bastler", "ersatzteil", "funktioniert nicht", "geht nicht", "startet nicht",
+                   "leerer karton", "leere ovp", "nur ovp", "nur karton", "nur verpackung"]
+TITLE_NEG_RE = [r"^\s*(ich )?suche\b", r"\bgesuch\b", r"^\s*tausche\b"]
+BUNDLE_RE = r"\bmit\b|\binkl|\binklusive|\bsamt\b|\bplus\b|\bzzgl|\bset\b|\bbundle\b|\bkomplett|\+|&|\d\s?(gb|tb)\b"
+
+
+def squash(t: str) -> str:
+    return norm_text(t).replace(" ", "")
+
+
+def main_item_ok(text: str, main_item: str) -> bool:
+    alts = [a.strip() for a in re.split(r"[,|]", main_item) if a.strip()]
+    nt, st = norm_text(text), squash(text)
+    return any(norm_text(a) in nt or squash(a) in st for a in alts)
+
+
+def generic_reject(ad: dict, search: dict) -> str | None:
+    main = (search.get("main_item") or "").strip()
+    if not main:
+        return None
+    title = (ad.get("title") or "").lower()
+    full = HARMLESS.sub(" ", f"{title}\n{(ad.get('description') or '').lower()}")
+    if not main_item_ok(f"{title} {ad.get('description') or ''}", main):
+        return "Hauptartikel nicht erkennbar"
+    if any(re.search(p, title) for p in TITLE_NEG_RE):
+        return "Gesuch/Tausch"
+    words = split_terms(search.get("accessory_words")) or split_terms(DEFAULT_ACCESSORY)
+    acc = "|".join(re.escape(w) for w in words)
+    if acc:
+        if re.search(rf"\b({acc})\w*(\s+\S+){{0,2}}\s+(für|passend|kompatibel|geeignet)\b", title):
+            return "Zubehör („… für …“)"
+        if re.search(rf"\b({acc})", title) and not re.search(BUNDLE_RE, title):
+            return "nur Zubehör (kein Hinweis auf Set/Mit)"
+    if search.get("std_excludes", True):
+        for phrase in DEFAULT_EXCLUDE:
+            if re.search(r"\b" + re.escape(phrase), full):
+                return f"Standard-Ausschluss '{phrase}'"
     for term in split_terms(search.get("must_include")):
-        if not any(alt.strip() and alt.strip() in hay for alt in term.split("|")):
-            return f"'{term}' fehlt"
+        for alt in (a.strip() for a in term.split("|") if a.strip()):
+            t = re.escape(alt)
+            if (re.search(rf"\bohne\s+(?:den\s+|einen\s+|das\s+|die\s+|ein\s+)?(?:original\w*\s+)?{t}", full)
+                    or re.search(rf"\bkein(?:en|e|er)?\s+{t}", full)
+                    or re.search(rf"{t}\w*\s+(?:ist\s+|sind\s+)?nicht\s+(?:dabei|enthalten|inklusive)", full)):
+                return f"'{alt}' fehlt („ohne/kein/nicht dabei“)"
+    return None
+
+
+def load_detail_description(url: str) -> str | None:
+    """Volle Beschreibung der Kleinanzeigen-Anzeige. None = Anzeige gelöscht, '' = nicht lesbar."""
+    r = http_get(new_session(), url)
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    if not r.url.startswith(f"{KL_BASE}/s-anzeige/"):
+        return None
+    node = BeautifulSoup(r.text, "html.parser").select_one("#viewad-description-text")
+    return node.get_text("\n", strip=True) if node else ""
+
+
+def reject_reason(ad: dict, search: dict, stage: str = "full") -> str | None:
+    hay = f"{ad.get('title', '')} {ad.get('description', '')}".casefold()
+    # Mit Detailprüfung steht die volle Beschreibung erst später zur Verfügung -> "Muss enthalten" dann erst dort
+    if not (stage == "list" and search.get("deep_check")):
+        for term in split_terms(search.get("must_include")):
+            if not any(alt.strip() and alt.strip() in hay for alt in term.split("|")):
+                return f"'{term}' fehlt"
     for term in split_terms(search.get("must_exclude")):
         if term in hay:
             return f"enthält '{term}'"
+    why = generic_reject(ad, search)
+    if why:
+        return why
     if search.get("profile") == "console_bundle":
         why = profile_reject(ad)
         if why:
@@ -690,6 +762,7 @@ def main() -> int:
     cap = int(settings.get("max_alerts_per_run") or 10)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     new_history: list[dict] = []
+    detail_budget = MAX_DETAILS_PER_RUN
 
     for s in searches:
         sid, res = s["id"], results[s["id"]]
@@ -699,7 +772,7 @@ def main() -> int:
         dedup = {ad["id"]: ad for ad in res["ads"]}
         matching, rejected = [], []
         for ad in dedup.values():
-            why = reject_reason(ad, s)
+            why = reject_reason(ad, s, "list")
             (rejected.append((ad, why)) if why else matching.append(ad))
         for ad, why in rejected[:5]:
             log(f"  ✗ [{s['name']}] {ad['title'][:60]} – {why}")
@@ -707,7 +780,39 @@ def main() -> int:
         first_run = seen_list is None
         seen_set = set(seen_list or [])
         new = [ad for ad in matching if ad["id"] not in seen_set]
-        log(f"[{s['name']}] {len(dedup)} geladen, {len(matching)} passen, {len(new)} neu")
+        deferred: set[str] = set()
+        if s.get("deep_check") and not (first_run and not s.get("report_existing", True)):
+            checked = []
+            for ad in new:
+                if ad["platform"] != "kleinanzeigen":
+                    checked.append(ad)
+                    continue
+                if detail_budget <= 0:
+                    deferred.add(ad["id"])  # kommt im nächsten Lauf dran
+                    continue
+                detail_budget -= 1
+                try:
+                    desc = load_detail_description(ad["url"])
+                    polite_pause()
+                except Exception as e:  # noqa: BLE001
+                    log(f"  Detailseite nicht lesbar ({ad['id']}): {e} – später nochmal")
+                    deferred.add(ad["id"])
+                    continue
+                if desc is None:
+                    continue  # Anzeige schon weg
+                if desc:
+                    ad["description"] = desc
+                why = reject_reason(ad, s, "full")
+                if why:
+                    log(f"  ✗ (Detail) [{s['name']}] {ad['title'][:60]} – {why}")
+                    continue
+                checked.append(ad)
+            processed_ids = [a["id"] for a in new if a["id"] not in deferred]
+            new = checked
+        else:
+            processed_ids = [a["id"] for a in new]
+        log(f"[{s['name']}] {len(dedup)} geladen, {len(matching)} passen, {len(new)} neu"
+            + (f", {len(deferred)} warten auf Detailprüfung" if deferred else ""))
 
         to_alert = [] if (first_run and not s.get("report_existing", True)) else new
         alerts, overflow = to_alert[:cap], max(0, len(to_alert) - cap)
@@ -723,7 +828,7 @@ def main() -> int:
             log(f"[{s['name']}] Benachrichtigung fehlgeschlagen – Treffer bleiben ungesehen (nächster Versuch beim nächsten Lauf)")
             continue
 
-        seen[sid] = (list(seen_list or []) + [ad["id"] for ad in new])[-MAX_SEEN_PER_SEARCH:]
+        seen[sid] = (list(seen_list or []) + processed_ids)[-MAX_SEEN_PER_SEARCH:]
         for ad in to_alert:
             new_history.append({
                 "ts": now, "search_id": sid, "search_name": s["name"], "platform": ad["platform"],
