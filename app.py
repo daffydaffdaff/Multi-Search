@@ -146,7 +146,7 @@ def blank_search():
         "id": uuid.uuid4().hex[:8], "name": "", "active": True, "platforms": ["kleinanzeigen"],
         "keywords": [], "must_include": [], "must_exclude": [], "max_price": None,
         "plz": "", "radius_km": 50, "shipping": "egal", "ntfy_topic": "", "email_to": "",
-        "report_existing": True, "min_price": None, "kl_urls": [], "kl_category": "",
+        "report_existing": True, "min_price": None, "kl_urls": [], "kl_category": "", "profile": "",
     }
 
 
@@ -229,6 +229,13 @@ def search_form(s, form_key, new=False):
         with st.expander("Benachrichtigung (leer = globale Einstellung)"):
             topic = st.text_input("ntfy-Topic", value=s.get("ntfy_topic", ""))
             email = st.text_input("E-Mail (mehrere mit Komma)", value=s.get("email_to", ""))
+        profiles = {"": "Keins", "console_bundle": "Konsole mit Controller (ohne Zubehör, defekt, Leerkarton)"}
+        profile = st.selectbox(
+            "Filter-Profil", list(profiles), format_func=profiles.get,
+            index=list(profiles).index(s.get("profile") or ""),
+            help="Übernimmt die Text-Regeln deines alten Xbox-Bots: reines Zubehör (Controller, Ladeschale, Headset …), "
+                 "Gesuche, „defekt“ und „ohne Controller“ fliegen raus; es muss eine Konsole erkennbar sein.",
+        )
         report_existing = st.checkbox(
             "Beim ersten Lauf bestehende Treffer melden", value=s.get("report_existing", True)
         )
@@ -264,6 +271,7 @@ def search_form(s, form_key, new=False):
         "report_existing": report_existing,
         "kl_urls": [u.strip() for u in kl_urls_txt.splitlines() if u.strip()],
         "kl_category": kl_category,
+        "profile": profile,
     }
     return action, values, confirm
 

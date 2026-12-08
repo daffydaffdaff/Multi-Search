@@ -402,6 +402,43 @@ def split_terms(v) -> list[str]:
     return [t.strip().casefold() for t in (v or []) if t and t.strip()]
 
 
+# ----------------------------------------------------------------------------
+# Filter-Profil "Konsole mit Controller" (aus dem bewährten Xbox-Bot übernommen)
+# ----------------------------------------------------------------------------
+HARMLESS = re.compile(
+    r"(nicht|nichts|kein\w*|ohne( jegliche)?)\s+(defekt\w*|kaputt\w*)"
+    r"|(bei|im falle eines)\s+defekt\w*")
+PROF_NEGATIVE = [
+    r"\bdefekt", r"\bkaputt", r"\bbastler", r"ersatzteil",
+    r"\b(konsole|xbox|gerät|laufwerk|controll?er)\s+(\w+\s+)?(funktioniert|geht|startet)\s+(leider\s+)?nicht",
+    r"\bohne\s+(den\s+|einen\s+)?(original\w*\s+)?controll?er(?![\s-]*(drift|problem))",
+    r"\bkein(en)?\s+controll?er(?![\s-]*(drift|problem))",
+    r"controll?er\s+(ist\s+|sind\s+)?nicht\s+(dabei|enthalten|inklusive|inbegriffen)",
+    r"\bnur\s+(die\s+)?(ovp|originalverpackung|verpackung|karton|controll?er)\b",
+    r"\bleer(e|er)?[\s-]*(ovp|karton|verpackung)", r"\bleerkarton",
+]
+PROF_TITLE_NEGATIVE = [r"^\s*(ich )?suche\b", r"\bgesuch\b", r"^\s*tausche\b"]
+ACCESSORY_WORDS = r"controll?er|gamepad|ladeschale|ladestation|ladegerät|akku|headset|lenkrad|dock|halterung|hülle|skin|kabel|netzteil|fernbedienung|standfuß|ständer|festplatte|kamera|kinect"
+BUNDLE_HINT = r"konsole|\bmit\b|inkl|\bund\b|\bsamt\b|\+|&|,|\d\s?(gb|tb)\b"
+CONSOLE_HINT = [r"konsole", r"\b(500\s?gb|1\s?tb|2\s?tb)\b", r"all[\s-]?digital",
+                r"x[\s-]?box[\s-]*(one|1)[\s-]*s\b.{0,40}(mit|inkl|\+|und|&).{0,30}controll?er"]
+
+
+def profile_reject(ad: dict) -> str | None:
+    title = (ad.get("title") or "").lower()
+    text = HARMLESS.sub(" ", f"{title}\n{(ad.get('description') or '').lower()}")
+    if any(re.search(p, title) for p in PROF_TITLE_NEGATIVE):
+        return "Gesuch/Tausch"
+    # Titel nennt nur Zubehör und nichts deutet auf eine Konsole hin
+    if re.search(ACCESSORY_WORDS, title) and not re.search(BUNDLE_HINT, title):
+        return "Zubehör (Titel)"
+    if any(re.search(p, text) for p in PROF_NEGATIVE):
+        return "defekt/ohne Controller/Leerkarton"
+    if not any(re.search(p, text) for p in CONSOLE_HINT):
+        return "keine Konsole erkennbar"
+    return None
+
+
 def reject_reason(ad: dict, search: dict) -> str | None:
     hay = f"{ad.get('title', '')} {ad.get('description', '')}".casefold()
     for term in split_terms(search.get("must_include")):
@@ -410,6 +447,10 @@ def reject_reason(ad: dict, search: dict) -> str | None:
     for term in split_terms(search.get("must_exclude")):
         if term in hay:
             return f"enthält '{term}'"
+    if search.get("profile") == "console_bundle":
+        why = profile_reject(ad)
+        if why:
+            return f"Profil: {why}"
     mp, mn = search.get("max_price"), search.get("min_price")
     if ad.get("price") is not None and (ad.get("currency") or "EUR") == "EUR":
         if mp and ad["price"] > float(mp):
