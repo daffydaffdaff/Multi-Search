@@ -1,5 +1,19 @@
 [
   {
+    "ts": "2026-12-09T15:40:50+00:00",
+    "search_id": "09b3f821",
+    "search_name": "Subwoofer Pioneer",
+    "platform": "kleinanzeigen",
+    "ad_id": "kl:3594797992",
+    "title": "Pioneer TS-WX300A Aktiv-Subwoofer 1300W",
+    "price": 80.0,
+    "currency": "EUR",
+    "url": "https://www.kleinanzeigen.de/s-anzeige/pioneer-ts-wx300a-aktiv-subwoofer-1300w/3594797992-223-29606",
+    "image": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/a9/a9a5237c-2738-4ca8-bb67-20aa615b315f?rule=$_2.AUTO",
+    "location": "49716 Hemsen",
+    "via": "Versand"
+  },
+  {
     "ts": "2026-12-08T17:35:40+00:00",
     "search_id": "xbox0001",
     "search_name": "Xbox One S",
