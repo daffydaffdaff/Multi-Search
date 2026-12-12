@@ -1,5 +1,19 @@
 [
   {
+    "ts": "2026-12-12T16:31:01+00:00",
+    "search_id": "6e51aa6e",
+    "search_name": "Subwoofer JBL",
+    "platform": "kleinanzeigen",
+    "ad_id": "kl:3597405289",
+    "title": "JBL BassPro 12 Aktivsubwoofer für Auto 450W",
+    "price": 80.0,
+    "currency": "EUR",
+    "url": "https://www.kleinanzeigen.de/s-anzeige/jbl-basspro-12-aktivsubwoofer-fuer-auto-450w/3597405289-223-7520",
+    "image": "https://img.kleinanzeigen.de/api/v1/prod-ads/images/fe/fe41d761-cd9c-4d8d-ac2e-367e8b334732?rule=$_2.AUTO",
+    "location": "86163 Augsburg",
+    "via": "Versand"
+  },
+  {
     "ts": "2026-12-12T15:15:40+00:00",
     "search_id": "6e51aa6e",
     "search_name": "Subwoofer JBL",
