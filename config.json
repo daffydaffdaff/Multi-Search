@@ -79,13 +79,20 @@
         "defekt",
         "Bastler"
       ],
-      "max_price": 120,
+      "max_price": 150,
       "plz": "33607",
       "radius_km": 50,
       "shipping": "umkreis_oder_versand",
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
-      "report_existing": true
+      "report_existing": true,
+      "min_price": null,
+      "kl_urls": [],
+      "kl_category": "",
+      "main_item": "",
+      "accessory_words": [],
+      "std_excludes": true,
+      "deep_check": false
     },
     {
       "id": "09b3f821",
