@@ -98,7 +98,7 @@
     {
       "id": "09b3f821",
       "name": "Subwoofer Pioneer",
-      "active": true,
+      "active": false,
       "platforms": [
         "kleinanzeigen"
       ],
@@ -117,7 +117,14 @@
       "shipping": "umkreis_oder_versand",
       "ntfy_topic": "multisearch_ffx781gghx3",
       "email_to": "dstupnikow@gmail.com",
-      "report_existing": true
+      "report_existing": true,
+      "min_price": null,
+      "kl_urls": [],
+      "kl_category": "",
+      "main_item": "",
+      "accessory_words": [],
+      "std_excludes": true,
+      "deep_check": false
     },
     {
       "id": "79a65247",
