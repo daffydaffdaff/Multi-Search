@@ -67,7 +67,7 @@
     {
       "id": "6e51aa6e",
       "name": "Subwoofer JBL",
-      "active": true,
+      "active": false,
       "platforms": [
         "kleinanzeigen"
       ],
