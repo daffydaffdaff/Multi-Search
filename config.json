@@ -23,7 +23,7 @@
         "controller"
       ],
       "must_exclude": [],
-      "max_price": 60,
+      "max_price": 50,
       "plz": "33602",
       "radius_km": 50,
       "shipping": "umkreis_oder_versand",
