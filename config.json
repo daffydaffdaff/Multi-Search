@@ -50,7 +50,9 @@
       "keywords": [
         "fliggsy hoodie",
         "fliggsy t-shirt",
-        "\"fliggsy for the people\""
+        "\"fliggsy for the people\"",
+        "fliggsy",
+        "fliggsy merch"
       ],
       "must_include": [
         "fliggsy"
@@ -62,7 +64,14 @@
       "shipping": "egal",
       "ntfy_topic": "",
       "email_to": "",
-      "report_existing": true
+      "report_existing": true,
+      "min_price": null,
+      "kl_urls": [],
+      "kl_category": "",
+      "main_item": "",
+      "accessory_words": [],
+      "std_excludes": true,
+      "deep_check": false
     },
     {
       "id": "6e51aa6e",
