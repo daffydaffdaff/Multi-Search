@@ -1,5 +1,19 @@
 [
   {
+    "ts": "2026-12-20T18:50:58+00:00",
+    "search_id": "flig0001",
+    "search_name": "fliggsy",
+    "platform": "vinted",
+    "ad_id": "vi:11279756017",
+    "title": "fliggsy merch",
+    "price": null,
+    "currency": "EUR",
+    "url": "https://www.vinted.de/items/11279756017-fliggsy-merch",
+    "image": null,
+    "location": "vinted.de",
+    "via": ""
+  },
+  {
     "ts": "2026-12-14T18:10:42+00:00",
     "search_id": "09b3f821",
     "search_name": "Subwoofer Pioneer",
